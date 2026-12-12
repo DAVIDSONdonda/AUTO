@@ -323,4 +323,19 @@ const withAccessibilityService = (config) => {
   }]);
 };
 
-module.exports = withAccessibilityService;
+
+module.exports = {
+  name: "Resource ID Clicker",
+  slug: "resource-id-clicker",
+  version: "1.0.0",
+  orientation: "portrait",
+  userInterfaceStyle: "dark",
+  newArchEnabled: true,
+  android: {
+    package: "com.resourceclicker.clicker",
+    versionCode: 1,
+    permissions: ["INTERNET", "VIBRATE"]
+  },
+  plugins: [withAccessibilityService],
+  web: { bundler: "metro" }
+};
