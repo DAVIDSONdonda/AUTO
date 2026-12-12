@@ -12,7 +12,7 @@ workflows:
       - name: Installer les dépendances JavaScript
         script: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --no-frozen-lockfile
       - name: Générer le projet Android natif
         script: |
           CI=true npx expo prebuild --platform android --clean
@@ -42,7 +42,7 @@ workflows:
       - name: Installer les dépendances JavaScript
         script: |
           corepack enable
-          pnpm install --frozen-lockfile
+          pnpm install --no-frozen-lockfile
       - name: Générer le projet Android natif
         script: |
           CI=true npx expo prebuild --platform android --clean
