@@ -1,0 +1,59 @@
+workflows:
+  android-debug:
+    name: Resource ID Clicker - APK Debug
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      node: 22.14.0
+      java: 17
+      vars:
+        CI: "true"
+    scripts:
+      - name: Installer les dépendances JavaScript
+        script: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Générer le projet Android natif
+        script: |
+          CI=true npx expo prebuild --platform android --clean
+      - name: Déclarer le SDK Android pour Gradle
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Compiler l’APK debug
+        script: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+
+  android-release:
+    name: Resource ID Clicker - APK Release
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      node: 22.14.0
+      java: 17
+      vars:
+        CI: "true"
+      android_signing:
+        - resourceclicker_keystore
+    scripts:
+      - name: Installer les dépendances JavaScript
+        script: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Générer le projet Android natif
+        script: |
+          CI=true npx expo prebuild --platform android --clean
+      - name: Déclarer le SDK Android pour Gradle
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Compiler l’APK release signé
+        script: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease --no-daemon
+    artifacts:
+      - android/app/build/outputs/apk/release/*.apk
+      - android/app/build/outputs/mapping/release/mapping.txt
