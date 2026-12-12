@@ -1,8 +1,17 @@
 import { useState, useEffect } from 'react';
 import {
-  StyleSheet, TextInput, View, Text, TouchableOpacity,
-  SafeAreaView, StatusBar, NativeModules, DeviceEventEmitter,
-  ScrollView, Alert, Switch,
+  StyleSheet,
+  TextInput,
+  View,
+  Text,
+  TouchableOpacity,
+  SafeAreaView,
+  StatusBar,
+  NativeModules,
+  DeviceEventEmitter,
+  ScrollView,
+  Alert,
+  Switch,
 } from 'react-native';
 
 const { ButtonDetector } = NativeModules;
@@ -14,12 +23,19 @@ export default function App() {
   const [detecting, setDetecting] = useState(false);
 
   const pushLog = (msg) => {
-    setLogs((prev) => [`${new Date().toLocaleTimeString()}  ${msg}`, ...prev].slice(0, 50));
+    setLogs((prev) =>
+      [`${new Date().toLocaleTimeString()}  ${msg}`, ...prev].slice(0, 80)
+    );
   };
 
   useEffect(() => {
+    if (!ButtonDetector) {
+      pushLog('❌ Module natif ButtonDetector introuvable (null)');
+      return;
+    }
+
     const subDetected = DeviceEventEmitter.addListener('ButtonDetected', (e) => {
-      pushLog(`🔍 Bouton trouvé : ${e.resourceId}  bounds=${JSON.stringify(e.bounds)}`);
+      pushLog(`🔍 Bouton trouvé : ${e.resourceId} bounds=${JSON.stringify(e.bounds)}`);
     });
     const subClicked = DeviceEventEmitter.addListener('ButtonClicked', (e) => {
       pushLog(`✅ Bouton cliqué : ${e.resourceId}`);
@@ -29,6 +45,7 @@ export default function App() {
       pushLog(`❌ Erreur : ${e.message}`);
       setDetecting(false);
     });
+
     return () => {
       subDetected.remove();
       subClicked.remove();
@@ -37,6 +54,10 @@ export default function App() {
   }, []);
 
   const openAccessibilitySettings = async () => {
+    if (!ButtonDetector) {
+      Alert.alert('Erreur', 'Module natif ButtonDetector introuvable');
+      return;
+    }
     try {
       await ButtonDetector.openAccessibilitySettings();
     } catch (e) {
@@ -45,13 +66,17 @@ export default function App() {
   };
 
   const startDetection = async () => {
+    if (!ButtonDetector) {
+      Alert.alert('Erreur', 'Module natif ButtonDetector introuvable');
+      return;
+    }
     if (!resourceId.trim()) {
       Alert.alert('Erreur', 'Écris un resource ID');
       return;
     }
     try {
       setDetecting(true);
-      pushLog(`🔍 Démarrage : ${resourceId.trim()}  autoClick=${autoClick}`);
+      pushLog(`🔍 Démarrage : ${resourceId.trim()} autoClick=${autoClick}`);
       await ButtonDetector.startDetection(resourceId.trim(), autoClick);
     } catch (e) {
       pushLog(`❌ ${e.message || e}`);
@@ -60,6 +85,7 @@ export default function App() {
   };
 
   const stopDetection = async () => {
+    if (!ButtonDetector) return;
     try {
       await ButtonDetector.stopDetection();
       pushLog('⏹️ Détection arrêtée');
@@ -109,7 +135,11 @@ export default function App() {
           {logs.length === 0 ? (
             <Text style={styles.logEmpty}>Aucun événement</Text>
           ) : (
-            logs.map((l, i) => <Text key={i} style={styles.logLine}>{l}</Text>)
+            logs.map((l, i) => (
+              <Text key={i} style={styles.logLine}>
+                {l}
+              </Text>
+            ))
           )}
         </View>
       </ScrollView>
@@ -123,12 +153,19 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: 'bold', marginBottom: 16 },
   label: { fontSize: 14, fontWeight: '600', marginTop: 12, marginBottom: 6 },
   input: {
-    height: 48, borderWidth: 1, borderColor: '#ccc', borderRadius: 8,
-    paddingHorizontal: 12, fontSize: 14, backgroundColor: '#fafafa',
+    height: 48,
+    borderWidth: 1,
+    borderColor: '#ccc',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    backgroundColor: '#fafafa',
   },
   switchRow: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', marginTop: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 12,
   },
   btnPrimary: { backgroundColor: '#2563eb', padding: 14, borderRadius: 8, marginTop: 16 },
   btnSecondary: { backgroundColor: '#6b7280', padding: 14, borderRadius: 8, marginTop: 16 },
