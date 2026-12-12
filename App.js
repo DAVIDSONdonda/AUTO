@@ -8,13 +8,12 @@ import {
   SafeAreaView,
   StatusBar,
   NativeModules,
-  DeviceEventEmitter,
-  ScrollView,
   Alert,
   Switch,
 } from 'react-native';
 
-const { ButtonDetector } = NativeModules;
+// Module généré et enregistré par app.config.js.
+const { ResourceIdBridge } = NativeModules;
 
 export default function App() {
   const [resourceId, setResourceId] = useState('com.zhiliaoapp.musically:id/ejl');
@@ -29,76 +28,74 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!ButtonDetector) {
-      pushLog('❌ Module natif ButtonDetector introuvable (null)');
-      return;
+    if (!ResourceIdBridge) {
+      pushLog('❌ Module natif ResourceIdBridge introuvable');
     }
-
-    const subDetected = DeviceEventEmitter.addListener('ButtonDetected', (e) => {
-      pushLog(`🔍 Bouton trouvé : ${e.resourceId} bounds=${JSON.stringify(e.bounds)}`);
-    });
-    const subClicked = DeviceEventEmitter.addListener('ButtonClicked', (e) => {
-      pushLog(`✅ Bouton cliqué : ${e.resourceId}`);
-      setDetecting(false);
-    });
-    const subErr = DeviceEventEmitter.addListener('ButtonDetectError', (e) => {
-      pushLog(`❌ Erreur : ${e.message}`);
-      setDetecting(false);
-    });
-
-    return () => {
-      subDetected.remove();
-      subClicked.remove();
-      subErr.remove();
-    };
   }, []);
 
-  const openAccessibilitySettings = async () => {
-    if (!ButtonDetector) {
-      Alert.alert('Erreur', 'Module natif ButtonDetector introuvable');
-      return;
+  const checkModule = () => {
+    if (!ResourceIdBridge) {
+      Alert.alert(
+        'Erreur',
+        'Module natif introuvable. Installe une build Android native, pas Expo Go.'
+      );
+      return false;
     }
+    return true;
+  };
+
+  const openAccessibilitySettings = async () => {
+    if (!checkModule()) return;
     try {
-      await ButtonDetector.openAccessibilitySettings();
+      await ResourceIdBridge.openAccessibilitySettings();
     } catch (e) {
-      Alert.alert('Erreur', String(e));
+      Alert.alert('Erreur', String(e?.message || e));
     }
   };
 
   const startDetection = async () => {
-    if (!ButtonDetector) {
-      Alert.alert('Erreur', 'Module natif ButtonDetector introuvable');
-      return;
-    }
-    if (!resourceId.trim()) {
+    if (!checkModule()) return;
+
+    const id = resourceId.trim();
+    if (!id) {
       Alert.alert('Erreur', 'Écris un resource ID');
       return;
     }
+
     try {
       setDetecting(true);
-      pushLog(`🔍 Démarrage : ${resourceId.trim()} autoClick=${autoClick}`);
-      await ButtonDetector.startDetection(resourceId.trim(), autoClick);
+      pushLog(`🔍 Démarrage : ${id} autoClick=${autoClick}`);
+      await ResourceIdBridge.setResourceId(id);
+
+      if (autoClick) {
+        await ResourceIdBridge.startAuto();
+        pushLog('✅ Détection automatique activée');
+      } else {
+        const clicked = await ResourceIdBridge.detectAndClick();
+        pushLog(clicked ? '✅ Bouton trouvé et cliqué' : 'ℹ️ Bouton introuvable');
+        setDetecting(false);
+      }
     } catch (e) {
-      pushLog(`❌ ${e.message || e}`);
+      pushLog(`❌ ${e?.message || e}`);
       setDetecting(false);
     }
   };
 
   const stopDetection = async () => {
-    if (!ButtonDetector) return;
+    if (!checkModule()) return;
     try {
-      await ButtonDetector.stopDetection();
+      await ResourceIdBridge.stopAuto();
       pushLog('⏹️ Détection arrêtée');
       setDetecting(false);
     } catch (e) {
-      pushLog(`❌ ${e.message || e}`);
+      pushLog(`❌ ${e?.message || e}`);
     }
   };
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.content}>
         <Text style={styles.title}>Détecteur + clic auto</Text>
 
         <Text style={styles.label}>Resource ID</Text>
@@ -136,13 +133,11 @@ export default function App() {
             <Text style={styles.logEmpty}>Aucun événement</Text>
           ) : (
             logs.map((l, i) => (
-              <Text key={i} style={styles.logLine}>
-                {l}
-              </Text>
+              <Text key={i} style={styles.logLine}>{l}</Text>
             ))
           )}
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
