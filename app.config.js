@@ -330,7 +330,7 @@ module.exports = {
   version: "1.0.0",
   orientation: "portrait",
   userInterfaceStyle: "dark",
-  newArchEnabled: true,
+  newArchEnabled: false,
   android: {
     package: "com.resourceclicker.clicker",
     versionCode: 1,

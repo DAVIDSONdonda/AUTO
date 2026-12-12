@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-const { ResourceIdBridge } = NativeModules;
+const ResourceIdBridge = NativeModules?.ResourceIdBridge ?? null;
 
 export default function App() {
   const [resourceId, setResourceId] = useState("");
