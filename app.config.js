@@ -229,9 +229,20 @@ public class ScreenCaptureActivity extends Activity {
                 result.putExtra("height", intent.getIntExtra("height", 0));
                 ScreenCaptureActivity.this.setResult(RESULT_OK, result);
             }
+            if (!"detect".equals(mode)) bringAppToFront();
             finish();
         }
     };
+
+    private void bringAppToFront() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(launch);
+        }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
