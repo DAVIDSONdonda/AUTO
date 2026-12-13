@@ -161,9 +161,7 @@ export default function App() {
         </TouchableOpacity>
         {detectionRegion && (
           <Text style={styles.regionInfo}>
-            Région enregistrée : x={detectionRegion.x}, y={detectionRegion.y},{'
-'}
-            {detectionRegion.width} × {detectionRegion.height}px
+            Région enregistrée : x={detectionRegion.x}, y={detectionRegion.y} — {detectionRegion.width} × {detectionRegion.height}px
           </Text>
         )}
 
