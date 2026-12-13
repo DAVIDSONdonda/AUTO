@@ -208,6 +208,7 @@ import android.graphics.Color;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 
 public class ScreenCaptureActivity extends Activity {
     private static final int REQUEST_OVERLAY = 8401;
