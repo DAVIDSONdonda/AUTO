@@ -1,15 +1,13 @@
 {
   "expo": {
-    "name": "only-faucet-android-solver",
-    "slug": "only-faucet-android-solver",
+    "name": "Détection visuelle",
+    "slug": "visual-detection",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": false,
     "android": {
-      "package": "com.onlyfaucet.solver",
-      "permissions": ["android.permission.QUERY_ALL_PACKAGES"]
-    },
-    "plugins": ["./plugins/withButtonDetector"]
+      "package": "com.visualclicker.clicker"
+    }
   }
 }

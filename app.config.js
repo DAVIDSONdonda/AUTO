@@ -7,144 +7,61 @@ const {
   withMainApplication,
 } = require("@expo/config-plugins");
 
-const JAVA_PACKAGE = "com.resourceclicker.bridge";
-const JAVA_DIR = ["com", "resourceclicker", "bridge"];
+const JAVA_PACKAGE = "com.visualclicker.bridge";
+const JAVA_DIR = ["com", "visualclicker", "bridge"];
 
-const SERVICE_JAVA = `package com.resourceclicker.bridge;
+const SERVICE_JAVA = `package com.visualclicker.bridge;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityEvent;
-import android.content.SharedPreferences;
+import android.view.accessibility.AccessibilityNodeInfo;
 
-import java.util.List;
+public class VisualAccessibilityService extends AccessibilityService {
+    private static VisualAccessibilityService instance;
 
-public class ResourceIdAccessibilityService extends AccessibilityService {
-    public static final String PREFS_NAME = "resource_id_clicker";
-    public static final String RESOURCE_ID_KEY = "resource_id";
-    private static final long POLL_INTERVAL_MS = 1000L;
-    private static ResourceIdAccessibilityService instance;
-
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean autoMode = false;
-    private final Runnable autoRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (autoMode) {
-                clickConfiguredResource();
-                handler.postDelayed(this, POLL_INTERVAL_MS);
-            }
-        }
-    };
-
-    public static ResourceIdAccessibilityService getInstance() {
+    public static VisualAccessibilityService getInstance() {
         return instance;
     }
 
-    @Override
-    protected void onServiceConnected() {
+    @Override protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
             info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                    | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                    | AccessibilityEvent.TYPE_VIEW_CLICKED;
+                    | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-                    | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             info.notificationTimeout = 100;
             setServiceInfo(info);
         }
     }
 
-    @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (autoMode && (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
-            clickConfiguredResource();
-        }
-    }
-
-    @Override
-    public void onInterrupt() {
-        // Le service est interrompu par Android ; le mode automatique est arrêté proprement.
-        setAutoMode(false);
-    }
-
-    @Override
-    public void onDestroy() {
-        setAutoMode(false);
-        if (instance == this) instance = null;
-        super.onDestroy();
-    }
-
-    public void setAutoMode(boolean enabled) {
-        autoMode = enabled;
-        handler.removeCallbacks(autoRunnable);
-        if (enabled) handler.post(autoRunnable);
-    }
-
-    public boolean clickConfiguredResource() {
-        String resourceId = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .getString(RESOURCE_ID_KEY, "");
-        return clickResource(resourceId);
-    }
-
-    public boolean clickResource(String resourceId) {
-        if (resourceId == null || resourceId.trim().isEmpty()) return false;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return false;
-        try {
-            List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(resourceId.trim());
-            if (nodes == null) return false;
-            for (AccessibilityNodeInfo node : nodes) {
-                if (tryClick(node)) return true;
-            }
-        } catch (IllegalArgumentException ignored) {
-            // Android lève une exception pour certains IDs mal formés.
-        } finally {
-            root.recycle();
-        }
-        return false;
-    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
+    @Override public void onInterrupt() {}
 
     public void clickAt(float x, float y) {
         if (android.os.Build.VERSION.SDK_INT < 24) return;
         Path path = new Path();
         path.moveTo(x, y);
-        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 80);
-        dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 80))
+                .build(), null, null);
     }
 
-    private boolean tryClick(AccessibilityNodeInfo node) {
-        if (node == null || !node.isVisibleToUser() || !node.isEnabled()) return false;
-        if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
-        AccessibilityNodeInfo parent = node.getParent();
-        for (int depth = 0; parent != null && depth < 3; depth++) {
-            if (parent.isVisibleToUser() && parent.isEnabled() && parent.isClickable()
-                    && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
-            AccessibilityNodeInfo next = parent.getParent();
-            parent.recycle();
-            parent = next;
-        }
-        if (parent != null) parent.recycle();
-        return false;
+    @Override public void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
     }
 }
 `;
 
-const MODULE_JAVA = `package com.resourceclicker.bridge;
+const MODULE_JAVA = `package com.visualclicker.bridge;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.provider.Settings;
 import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
@@ -161,7 +78,7 @@ import com.facebook.react.bridge.ActivityEventListener;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.Arguments;
 
-public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implements ActivityEventListener {
+public class VisualDetectionBridgeModule extends ReactContextBaseJavaModule implements ActivityEventListener {
     private final ReactApplicationContext reactContext;
     private static final int CAPTURE_REQUEST = 8421;
     private Promise capturePromise;
@@ -169,7 +86,7 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
     private Promise visualPromise;
     private final BroadcastReceiver visualReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (!"com.resourceclicker.bridge.VISUAL_DETECTED".equals(intent.getAction())) return;
+            if (!"com.visualclicker.bridge.VISUAL_DETECTED".equals(intent.getAction())) return;
             com.facebook.react.bridge.WritableMap map = Arguments.createMap();
             map.putInt("x", intent.getIntExtra("x", 0)); map.putInt("y", intent.getIntExtra("y", 0));
             map.putDouble("score", intent.getFloatExtra("score", 1f));
@@ -177,18 +94,18 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
         }
     };
 
-    public ResourceIdBridgeModule(ReactApplicationContext context) {
+    public VisualDetectionBridgeModule(ReactApplicationContext context) {
         super(context);
         reactContext = context;
         context.addActivityEventListener(this);
-        if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(visualReceiver, new IntentFilter("com.resourceclicker.bridge.VISUAL_DETECTED"), Context.RECEIVER_NOT_EXPORTED);
-        else context.registerReceiver(visualReceiver, new IntentFilter("com.resourceclicker.bridge.VISUAL_DETECTED"));
+        if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(visualReceiver, new IntentFilter("com.visualclicker.bridge.VISUAL_DETECTED"), Context.RECEIVER_NOT_EXPORTED);
+        else context.registerReceiver(visualReceiver, new IntentFilter("com.visualclicker.bridge.VISUAL_DETECTED"));
     }
 
     @NonNull
     @Override
     public String getName() {
-        return "ResourceIdBridge";
+        return "VisualDetectionBridge";
     }
 
     @ReactMethod
@@ -276,59 +193,11 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
         promise.resolve(result);
     }
 
-    @ReactMethod
-    public void setResourceId(String resourceId, Promise promise) {
-        reactContext.getSharedPreferences(ResourceIdAccessibilityService.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(ResourceIdAccessibilityService.RESOURCE_ID_KEY, resourceId == null ? "" : resourceId.trim())
-                .apply();
-        promise.resolve(null);
-    }
 
-    @ReactMethod
-    public void isAccessibilityServiceEnabled(Promise promise) {
-        String enabledServices = Settings.Secure.getString(
-                reactContext.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        ComponentName expected = new ComponentName(reactContext, ResourceIdAccessibilityService.class);
-        boolean enabled = enabledServices != null && enabledServices.contains(expected.flattenToString());
-        promise.resolve(enabled);
-    }
-
-    @ReactMethod
-    public void openAccessibilitySettings(Promise promise) {
-        Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        reactContext.startActivity(intent);
-        promise.resolve(null);
-    }
-
-    @ReactMethod
-    public void detectAndClick(Promise promise) {
-        ResourceIdAccessibilityService service = ResourceIdAccessibilityService.getInstance();
-        promise.resolve(service != null && service.clickConfiguredResource());
-    }
-
-    @ReactMethod
-    public void startAuto(Promise promise) {
-        ResourceIdAccessibilityService service = ResourceIdAccessibilityService.getInstance();
-        if (service == null) {
-            promise.reject("SERVICE_UNAVAILABLE", "Le service d'accessibilité n'est pas actif.");
-            return;
-        }
-        service.setAutoMode(true);
-        promise.resolve(null);
-    }
-
-    @ReactMethod
-    public void stopAuto(Promise promise) {
-        ResourceIdAccessibilityService service = ResourceIdAccessibilityService.getInstance();
-        if (service != null) service.setAutoMode(false);
-        promise.resolve(null);
-    }
 }
 `;
 
-const SCREEN_CAPTURE_ACTIVITY_JAVA = `package com.resourceclicker.bridge;
+const SCREEN_CAPTURE_ACTIVITY_JAVA = `package com.visualclicker.bridge;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
@@ -339,12 +208,11 @@ import android.graphics.Color;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.Settings;
 
 public class ScreenCaptureActivity extends Activity {
     private static final int REQUEST_OVERLAY = 8401;
     private static final int REQUEST_CAPTURE = 8402;
-    public static final String ACTION_RESULT = "com.resourceclicker.bridge.CAPTURE_RESULT";
+    public static final String ACTION_RESULT = "com.visualclicker.bridge.CAPTURE_RESULT";
     private String mode = "template";
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -425,7 +293,7 @@ public class ScreenCaptureActivity extends Activity {
 }
 `;
 
-const SCREEN_CAPTURE_OVERLAY_SERVICE_JAVA = `package com.resourceclicker.bridge;
+const SCREEN_CAPTURE_OVERLAY_SERVICE_JAVA = `package com.visualclicker.bridge;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -554,10 +422,10 @@ public class ScreenCaptureOverlayService extends Service {
                 if (match.found && System.currentTimeMillis() - lastDetectionAt > 1500) {
                     lastDetectionAt = System.currentTimeMillis();
                     appendVisualLog("✅ Image détectée à x=" + match.x + ", y=" + match.y + " score=" + match.score);
-                    Intent event = new Intent("com.resourceclicker.bridge.VISUAL_DETECTED").setPackage(getPackageName());
+                    Intent event = new Intent("com.visualclicker.bridge.VISUAL_DETECTED").setPackage(getPackageName());
                     event.putExtra("x", match.x); event.putExtra("y", match.y); event.putExtra("score", match.score); sendBroadcast(event);
                     if (autoClick) {
-                        ResourceIdAccessibilityService accessibility = ResourceIdAccessibilityService.getInstance();
+                        VisualAccessibilityService accessibility = VisualAccessibilityService.getInstance();
                         if (accessibility != null) {
                             accessibility.clickAt(match.x + templateBitmap.getWidth() / 2f, match.y + templateBitmap.getHeight() / 2f);
                             appendVisualLog("🖱️ Clic automatique envoyé");
@@ -598,7 +466,7 @@ public class ScreenCaptureOverlayService extends Service {
     private void capture(RectF r) {
         try {
             imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2);
-            virtualDisplay = projection.createVirtualDisplay("ResourceIdCapture", screenWidth, screenHeight,
+            virtualDisplay = projection.createVirtualDisplay("VisualCapture", screenWidth, screenHeight,
                     getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     imageReader.getSurface(), null, handler);
             handler.postDelayed(() -> readImage(r, 0), 350);
@@ -647,7 +515,7 @@ public class ScreenCaptureOverlayService extends Service {
 }
 `;
 
-const PACKAGE_JAVA = `package com.resourceclicker.bridge;
+const PACKAGE_JAVA = `package com.visualclicker.bridge;
 
 import com.facebook.react.ReactPackage;
 import com.facebook.react.bridge.NativeModule;
@@ -657,10 +525,10 @@ import com.facebook.react.uimanager.ViewManager;
 import java.util.Collections;
 import java.util.List;
 
-public class ResourceIdBridgePackage implements ReactPackage {
+public class VisualDetectionBridgePackage implements ReactPackage {
     @Override
     public List<NativeModule> createNativeModules(ReactApplicationContext reactContext) {
-        return Collections.<NativeModule>singletonList(new ResourceIdBridgeModule(reactContext));
+        return Collections.<NativeModule>singletonList(new VisualDetectionBridgeModule(reactContext));
     }
 
     @Override
@@ -677,13 +545,13 @@ const ACCESSIBILITY_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"
     android:notificationTimeout="100"
-    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows" />
+    android:accessibilityFlags="flagRetrieveInteractiveWindows" />
 `;
 
 const patchMainApplication = (config) => withMainApplication(config, (mod) => {
   const marker = "PackageList(this).packages.apply {";
-  const addition = "PackageList(this).packages.apply {\n        add(com.resourceclicker.bridge.ResourceIdBridgePackage())";
-  if (mod.modResults.contents.includes("ResourceIdBridgePackage")) return mod;
+  const addition = "PackageList(this).packages.apply {\n        add(com.visualclicker.bridge.VisualDetectionBridgePackage())";
+  if (mod.modResults.contents.includes("VisualDetectionBridgePackage")) return mod;
   if (mod.modResults.contents.includes(marker)) {
     mod.modResults.contents = mod.modResults.contents.replace(marker, addition);
   } else {
@@ -698,13 +566,13 @@ const withAccessibilityService = (config) => {
     if (!application) throw new Error("Manifest Android sans application.");
     application.service = application.service || [];
     const alreadyAdded = application.service.some(
-      (service) => service.$?.["android:name"] === "com.resourceclicker.bridge.ResourceIdAccessibilityService",
+      (service) => service.$?.["android:name"] === "com.visualclicker.bridge.VisualAccessibilityService",
     );
     if (!alreadyAdded) {
       application.service.push({
         $: {
-          "android:name": "com.resourceclicker.bridge.ResourceIdAccessibilityService",
-          "android:label": "Resource ID Clicker",
+          "android:name": "com.visualclicker.bridge.VisualAccessibilityService",
+          "android:label": "Détection visuelle",
           "android:permission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
           "android:exported": "true",
         },
@@ -718,10 +586,10 @@ const withAccessibilityService = (config) => {
   config = withAndroidManifest(config, (mod) => {
     const application = mod.modResults.manifest.application?.[0];
     application.activity = application.activity || [];
-    if (!application.activity.some((a) => a.$?.["android:name"] === "com.resourceclicker.bridge.ScreenCaptureActivity")) {
+    if (!application.activity.some((a) => a.$?.["android:name"] === "com.visualclicker.bridge.ScreenCaptureActivity")) {
       application.activity.push({
         $: {
-          "android:name": "com.resourceclicker.bridge.ScreenCaptureActivity",
+          "android:name": "com.visualclicker.bridge.ScreenCaptureActivity",
           "android:exported": "false",
           "android:theme": "@android:style/Theme.Translucent.NoTitleBar",
         },
@@ -733,9 +601,9 @@ const withAccessibilityService = (config) => {
   config = withAndroidManifest(config, (mod) => {
     const application = mod.modResults.manifest.application?.[0];
     application.service = application.service || [];
-    if (!application.service.some((x) => x.$?.["android:name"] === "com.resourceclicker.bridge.ScreenCaptureOverlayService")) {
+    if (!application.service.some((x) => x.$?.["android:name"] === "com.visualclicker.bridge.ScreenCaptureOverlayService")) {
       application.service.push({ $: {
-        "android:name": "com.resourceclicker.bridge.ScreenCaptureOverlayService",
+        "android:name": "com.visualclicker.bridge.ScreenCaptureOverlayService",
         "android:exported": "false",
         "android:foregroundServiceType": "mediaProjection"
       }});
@@ -777,15 +645,15 @@ const withAccessibilityService = (config) => {
     fs.mkdirSync(javaDir, { recursive: true });
     fs.mkdirSync(xmlDir, { recursive: true });
     fs.mkdirSync(valuesDir, { recursive: true });
-    fs.writeFileSync(path.join(javaDir, "ResourceIdAccessibilityService.java"), SERVICE_JAVA);
-    fs.writeFileSync(path.join(javaDir, "ResourceIdBridgeModule.java"), MODULE_JAVA);
+    fs.writeFileSync(path.join(javaDir, "VisualAccessibilityService.java"), SERVICE_JAVA);
+    fs.writeFileSync(path.join(javaDir, "VisualDetectionBridgeModule.java"), MODULE_JAVA);
     fs.writeFileSync(path.join(javaDir, "ScreenCaptureActivity.java"), SCREEN_CAPTURE_ACTIVITY_JAVA);
     fs.writeFileSync(path.join(javaDir, "ScreenCaptureOverlayService.java"), SCREEN_CAPTURE_OVERLAY_SERVICE_JAVA);
-    fs.writeFileSync(path.join(javaDir, "ResourceIdBridgePackage.java"), PACKAGE_JAVA);
+    fs.writeFileSync(path.join(javaDir, "VisualDetectionBridgePackage.java"), PACKAGE_JAVA);
     fs.writeFileSync(path.join(xmlDir, "accessibility_service_config.xml"), ACCESSIBILITY_XML);
-    const stringsPath = path.join(valuesDir, "resource_id_clicker_strings.xml");
+    const stringsPath = path.join(valuesDir, "visual_detection_strings.xml");
     if (!fs.existsSync(stringsPath)) {
-      fs.writeFileSync(stringsPath, `<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="accessibility_service_description">Permet de rechercher et cliquer l’identifiant saisi dans la fenêtre active.</string></resources>\n`);
+      fs.writeFileSync(stringsPath, `<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="accessibility_service_description">Permet le clic automatique sur une image détectée à l’écran.</string></resources>\n`);
     }
     return mod;
   }]);
@@ -793,14 +661,14 @@ const withAccessibilityService = (config) => {
 
 
 module.exports = {
-  name: "Resource ID Clicker",
-  slug: "resource-id-clicker",
+  name: "Détection visuelle",
+  slug: "visual-detection",
   version: "1.0.0",
   orientation: "portrait",
   userInterfaceStyle: "dark",
   newArchEnabled: false,
   android: {
-    package: "com.resourceclicker.clicker",
+    package: "com.visualclicker.clicker",
     versionCode: 1,
     permissions: ["INTERNET", "VIBRATE", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PROJECTION"]
   },

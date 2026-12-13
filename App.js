@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const { ResourceIdBridge } = NativeModules;
+const { VisualDetectionBridge } = NativeModules;
 const STORAGE_KEY = '@auto/captured-images-v2';
 
 export default function App() {
@@ -37,9 +37,9 @@ export default function App() {
   };
 
   const loadVisualLogs = async () => {
-    if (!ResourceIdBridge?.getVisualLogs) return;
+    if (!VisualDetectionBridge?.getVisualLogs) return;
     try {
-      const nativeLogs = await ResourceIdBridge.getVisualLogs();
+      const nativeLogs = await VisualDetectionBridge.getVisualLogs();
       if (Array.isArray(nativeLogs)) setLogs(nativeLogs.slice(0, 100));
     } catch (_) {}
   };
@@ -82,7 +82,7 @@ export default function App() {
   };
 
   const checkModule = () => {
-    if (ResourceIdBridge) return true;
+    if (VisualDetectionBridge) return true;
     Alert.alert('Erreur', 'Installe une APK native récente. Expo Go ne contient pas le module Android.');
     return false;
   };
@@ -97,7 +97,7 @@ export default function App() {
     if (!checkModule()) return;
     try {
       pushLog('📸 Sélection de l’image modèle dans l’application cible');
-      const capture = await ResourceIdBridge.captureScreenRegion();
+      const capture = await VisualDetectionBridge.captureScreenRegion();
       askImageName(capture, 'template');
     } catch (error) {
       if (!String(error?.message || error).toLowerCase().includes('annul')) {
@@ -110,7 +110,7 @@ export default function App() {
     if (!checkModule()) return;
     try {
       pushLog('📐 Sélection de la région de recherche dans l’application cible');
-      const capture = await ResourceIdBridge.captureScreenRegion();
+      const capture = await VisualDetectionBridge.captureScreenRegion();
       askImageName(capture, 'region');
     } catch (error) {
       if (!String(error?.message || error).toLowerCase().includes('annul')) {
@@ -166,14 +166,14 @@ export default function App() {
       Alert.alert('Région manquante', 'Capture d’abord la région dans laquelle chercher l’image.');
       return;
     }
-    if (typeof ResourceIdBridge.startVisualDetection !== 'function') {
+    if (typeof VisualDetectionBridge.startVisualDetection !== 'function') {
       Alert.alert('APK ancienne', 'Reconstruis l’APK avec la dernière version du dépôt.');
       return;
     }
     try {
       setDetecting(true);
       pushLog(`🔎 Recherche continue de « ${item.name} »`);
-      await ResourceIdBridge.startVisualDetection(
+      await VisualDetectionBridge.startVisualDetection(
         item.path,
         detectionRegion.x,
         detectionRegion.y,
@@ -191,7 +191,7 @@ export default function App() {
   const stopVisualDetection = async () => {
     if (!checkModule()) return;
     try {
-      await ResourceIdBridge.stopVisualDetection();
+      await VisualDetectionBridge.stopVisualDetection();
       setDetecting(false);
       pushLog('⏹️ Détection visuelle arrêtée');
     } catch (error) {
