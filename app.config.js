@@ -14,6 +14,8 @@ const SERVICE_JAVA = `package com.resourceclicker.bridge;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -112,6 +114,14 @@ public class ResourceIdAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    public void clickAt(float x, float y) {
+        if (android.os.Build.VERSION.SDK_INT < 24) return;
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 80);
+        dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
+    }
+
     private boolean tryClick(AccessibilityNodeInfo node) {
         if (node == null || !node.isVisibleToUser() || !node.isEnabled()) return false;
         if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
@@ -135,6 +145,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.provider.Settings;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import com.facebook.react.modules.core.DeviceEventManagerModule;
 import android.app.Activity;
 import android.content.Intent;
 
@@ -152,11 +165,24 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
     private final ReactApplicationContext reactContext;
     private static final int CAPTURE_REQUEST = 8421;
     private Promise capturePromise;
+    private static final int VISUAL_REQUEST = 8423;
+    private Promise visualPromise;
+    private final BroadcastReceiver visualReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!"com.resourceclicker.bridge.VISUAL_DETECTED".equals(intent.getAction())) return;
+            com.facebook.react.bridge.WritableMap map = Arguments.createMap();
+            map.putInt("x", intent.getIntExtra("x", 0)); map.putInt("y", intent.getIntExtra("y", 0));
+            map.putDouble("score", intent.getFloatExtra("score", 1f));
+            reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("VisualDetected", map);
+        }
+    };
 
     public ResourceIdBridgeModule(ReactApplicationContext context) {
         super(context);
         reactContext = context;
         context.addActivityEventListener(this);
+        if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(visualReceiver, new IntentFilter("com.resourceclicker.bridge.VISUAL_DETECTED"), Context.RECEIVER_NOT_EXPORTED);
+        else context.registerReceiver(visualReceiver, new IntentFilter("com.resourceclicker.bridge.VISUAL_DETECTED"));
     }
 
     @NonNull
@@ -188,6 +214,12 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
 
     @Override
     public void onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+        if (requestCode == VISUAL_REQUEST && visualPromise != null) {
+            Promise promise = visualPromise; visualPromise = null;
+            if (resultCode == Activity.RESULT_OK) promise.resolve(true);
+            else promise.reject("DETECTION_CANCELLED", "Détection annulée.");
+            return;
+        }
         if (requestCode != CAPTURE_REQUEST || capturePromise == null) return;
         Promise promise = capturePromise;
         capturePromise = null;
@@ -205,8 +237,43 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
     }
 
     @Override
+    public void onCatalystInstanceDestroy() {
+        try { reactContext.unregisterReceiver(visualReceiver); } catch (Exception ignored) {}
+        super.onCatalystInstanceDestroy();
+    }
+
+    @Override
     public void onNewIntent(Intent intent) {
         // Rien à traiter pour cette activité.
+    }
+
+    @ReactMethod
+    public void startVisualDetection(String templatePath, int x, int y, int width, int height, boolean autoClick, Promise promise) {
+        Activity activity = getCurrentActivity();
+        if (activity == null) { promise.reject("NO_ACTIVITY", "Aucune activité Android disponible."); return; }
+        if (visualPromise != null) { promise.reject("DETECTION_IN_PROGRESS", "Une détection est déjà active."); return; }
+        visualPromise = promise;
+        Intent intent = new Intent(activity, ScreenCaptureActivity.class);
+        intent.putExtra("mode", "detect");
+        intent.putExtra("template_path", templatePath);
+        intent.putExtra("region_x", x); intent.putExtra("region_y", y);
+        intent.putExtra("region_width", width); intent.putExtra("region_height", height);
+        intent.putExtra("auto_click", autoClick);
+        activity.startActivityForResult(intent, VISUAL_REQUEST);
+    }
+
+    @ReactMethod
+    public void stopVisualDetection(Promise promise) {
+        reactContext.stopService(new Intent(reactContext, ScreenCaptureOverlayService.class));
+        promise.resolve(null);
+    }
+
+    @ReactMethod
+    public void getVisualLogs(Promise promise) {
+        String raw = reactContext.getSharedPreferences("visual_detection", Context.MODE_PRIVATE).getString("logs", "");
+        com.facebook.react.bridge.WritableArray result = Arguments.createArray();
+        if (!raw.isEmpty()) for (String line : raw.split("\\n")) if (!line.isEmpty()) result.pushString(line);
+        promise.resolve(result);
     }
 
     @ReactMethod
@@ -360,6 +427,8 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
+import android.graphics.BitmapFactory;
+import android.graphics.Point;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -385,6 +454,10 @@ public class ScreenCaptureOverlayService extends Service {
     private ImageReader imageReader;
     private int screenWidth, screenHeight;
     private String mode;
+    private Bitmap templateBitmap;
+    private int regionX, regionY, regionWidth, regionHeight;
+    private boolean autoClick;
+    private long lastDetectionAt;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -400,6 +473,14 @@ public class ScreenCaptureOverlayService extends Service {
         Intent data = getIntentExtra(intent, "projection_data");
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         projection = manager.getMediaProjection(intent.getIntExtra("result_code", -1), data);
+        if ("detect".equals(mode)) {
+            templateBitmap = BitmapFactory.decodeFile(intent.getStringExtra("template_path"));
+            regionX = intent.getIntExtra("region_x", 0); regionY = intent.getIntExtra("region_y", 0);
+            regionWidth = intent.getIntExtra("region_width", 0); regionHeight = intent.getIntExtra("region_height", 0);
+            autoClick = intent.getBooleanExtra("auto_click", false);
+            startVisualLoop();
+            return START_NOT_STICKY;
+        }
         selectionView = new SelectionView(this);
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -431,6 +512,59 @@ public class ScreenCaptureOverlayService extends Service {
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(channel);
         }
     }
+
+    private void startVisualLoop() {
+        try {
+            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2);
+            virtualDisplay = projection.createVirtualDisplay("VisualDetection", screenWidth, screenHeight,
+                    getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.getSurface(), null, handler);
+            handler.postDelayed(this::visualFrame, 400);
+        } catch (Exception e) { sendError(e.getMessage()); }
+    }
+
+    private void visualFrame() {
+        if (!"detect".equals(mode)) return;
+        Image image = imageReader == null ? null : imageReader.acquireLatestImage();
+        if (image != null) {
+            Bitmap full = null;
+            try {
+                Image.Plane plane = image.getPlanes()[0]; ByteBuffer buffer = plane.getBuffer();
+                int stride = plane.getPixelStride(); int padding = plane.getRowStride() - stride * screenWidth;
+                full = Bitmap.createBitmap(screenWidth + padding / stride, screenHeight, Bitmap.Config.ARGB_8888);
+                full.copyPixelsFromBuffer(buffer);
+                Bitmap screen = Bitmap.createBitmap(full, 0, 0, screenWidth, screenHeight);
+                Match match = findTemplate(screen, templateBitmap, regionX, regionY, regionWidth, regionHeight);
+                if (match.found && System.currentTimeMillis() - lastDetectionAt > 1500) {
+                    lastDetectionAt = System.currentTimeMillis();
+                    appendVisualLog("✅ Image détectée à x=" + match.x + ", y=" + match.y + " score=" + match.score);
+                    Intent event = new Intent("com.resourceclicker.bridge.VISUAL_DETECTED").setPackage(getPackageName());
+                    event.putExtra("x", match.x); event.putExtra("y", match.y); event.putExtra("score", match.score); sendBroadcast(event);
+                    if (autoClick && ResourceIdAccessibilityService.getInstance() != null) ResourceIdAccessibilityService.getInstance().clickAt(match.x + templateBitmap.getWidth() / 2f, match.y + templateBitmap.getHeight() / 2f);
+                }
+                screen.recycle();
+            } catch (Exception e) { appendVisualLog("❌ Détection : " + e.getMessage()); }
+            finally { image.close(); if (full != null) full.recycle(); }
+        }
+        handler.postDelayed(this::visualFrame, 700);
+    }
+
+    private static class Match { boolean found; int x, y; float score; Match(boolean f, int xx, int yy, float s) { found=f; x=xx; y=yy; score=s; } }
+    private Match findTemplate(Bitmap screen, Bitmap template, int x, int y, int w, int h) {
+        if (template == null || w < template.getWidth() || h < template.getHeight()) return new Match(false, 0, 0, 1f);
+        int step = 4; float best = Float.MAX_VALUE; int bx = 0, by = 0;
+        for (int yy = y; yy <= y + h - template.getHeight(); yy += step) for (int xx = x; xx <= x + w - template.getWidth(); xx += step) {
+            float error = 0; int samples = 0; int sx = Math.max(1, template.getWidth() / 24); int sy = Math.max(1, template.getHeight() / 24);
+            for (int ty = 0; ty < template.getHeight(); ty += sy) for (int tx = 0; tx < template.getWidth(); tx += sx) {
+                int a = template.getPixel(tx, ty), b = screen.getPixel(xx + tx, yy + ty);
+                float dr = Color.red(a) - Color.red(b), dg = Color.green(a) - Color.green(b), db = Color.blue(a) - Color.blue(b);
+                error += (dr * dr + dg * dg + db * db) / 195075f; samples++;
+            }
+            error /= Math.max(1, samples); if (error < best) { best = error; bx = xx; by = yy; }
+        }
+        return new Match(best < 0.08f, bx, by, best);
+    }
+    private void appendVisualLog(String line) { android.content.SharedPreferences p = getSharedPreferences("visual_detection", MODE_PRIVATE); String old = p.getString("logs", ""); String next = (line + "\\n" + old); if (next.length() > 12000) next = next.substring(0, 12000); p.edit().putString("logs", next).apply(); }
 
     private void confirmSelection(RectF r) {
         if (windowManager != null && selectionView != null) windowManager.removeView(selectionView);
