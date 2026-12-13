@@ -284,14 +284,14 @@ public class ScreenCaptureActivity extends Activity {
             if (!ACTION_RESULT.equals(intent.getAction())) return;
             Intent result = new Intent();
             if (intent.hasExtra("error")) {
-                setResult(RESULT_CANCELED, result);
+                ScreenCaptureActivity.this.setResult(RESULT_CANCELED, result);
             } else {
                 result.putExtra("path", intent.getStringExtra("path"));
                 result.putExtra("x", intent.getIntExtra("x", 0));
                 result.putExtra("y", intent.getIntExtra("y", 0));
                 result.putExtra("width", intent.getIntExtra("width", 0));
                 result.putExtra("height", intent.getIntExtra("height", 0));
-                setResult(RESULT_OK, result);
+                ScreenCaptureActivity.this.setResult(RESULT_OK, result);
             }
             finish();
         }
