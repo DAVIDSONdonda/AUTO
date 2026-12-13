@@ -264,6 +264,90 @@ public class ResourceIdBridgeModule extends ReactContextBaseJavaModule implement
 const SCREEN_CAPTURE_ACTIVITY_JAVA = `package com.resourceclicker.bridge;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.Settings;
+
+public class ScreenCaptureActivity extends Activity {
+    private static final int REQUEST_OVERLAY = 8401;
+    private static final int REQUEST_CAPTURE = 8402;
+    public static final String ACTION_RESULT = "com.resourceclicker.bridge.CAPTURE_RESULT";
+    private String mode = "template";
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!ACTION_RESULT.equals(intent.getAction())) return;
+            Intent result = new Intent();
+            if (intent.hasExtra("error")) {
+                setResult(RESULT_CANCELED, result);
+            } else {
+                result.putExtra("path", intent.getStringExtra("path"));
+                result.putExtra("x", intent.getIntExtra("x", 0));
+                result.putExtra("y", intent.getIntExtra("y", 0));
+                result.putExtra("width", intent.getIntExtra("width", 0));
+                result.putExtra("height", intent.getIntExtra("height", 0));
+                setResult(RESULT_OK, result);
+            }
+            finish();
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        mode = getIntent().getStringExtra("mode");
+        if (mode == null) mode = "template";
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, new IntentFilter(ACTION_RESULT), Context.RECEIVER_NOT_EXPORTED); else registerReceiver(receiver, new IntentFilter(ACTION_RESULT));
+        continueCaptureFlow();
+    }
+
+    private void continueCaptureFlow() {
+        if (!Settings.canDrawOverlays(this)) {
+            Intent settings = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivityForResult(settings, REQUEST_OVERLAY);
+            return;
+        }
+        MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_OVERLAY) {
+            if (Settings.canDrawOverlays(this)) continueCaptureFlow(); else cancel();
+            return;
+        }
+        if (requestCode == REQUEST_CAPTURE) {
+            if (resultCode != RESULT_OK || data == null) { cancel(); return; }
+            Intent service = new Intent(this, ScreenCaptureOverlayService.class);
+            service.putExtra("result_code", resultCode);
+            service.putExtra("projection_data", data);
+            service.putExtra("mode", mode);
+                if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
+        }
+    }
+
+    private void cancel() { setResult(RESULT_CANCELED); finish(); }
+
+    @Override protected void onDestroy() {
+        try { unregisterReceiver(receiver); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}
+`;
+
+const SCREEN_CAPTURE_OVERLAY_SERVICE_JAVA = `package com.resourceclicker.bridge;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -272,13 +356,17 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
-import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -288,172 +376,116 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 
-public class ScreenCaptureActivity extends Activity {
-    private static final int REQUEST_CAPTURE = 8422;
-    private MediaProjection projection;
-    private ImageReader imageReader;
-    private android.hardware.display.VirtualDisplay virtualDisplay;
-    private int screenWidth;
-    private int screenHeight;
-    private Bitmap screenshot;
+public class ScreenCaptureOverlayService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private WindowManager windowManager;
+    private SelectionView selectionView;
+    private MediaProjection projection;
+    private VirtualDisplay virtualDisplay;
+    private ImageReader imageReader;
+    private int screenWidth, screenHeight;
+    private String mode;
 
-    @Override
-    protected void onCreate(Bundle state) {
-        super.onCreate(state);
-        WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        DisplayMetrics metrics = new DisplayMetrics();
-        wm.getDefaultDisplay().getRealMetrics(metrics);
+    @Override public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+        startForeground(9001, buildNotification());
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
         screenWidth = metrics.widthPixels;
         screenHeight = metrics.heightPixels;
-        MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_CAPTURE || resultCode != RESULT_OK || data == null) {
-            setResult(RESULT_CANCELED);
-            finish();
-            return;
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        mode = intent.getStringExtra("mode");
+        Intent data = getIntentExtra(intent, "projection_data");
+        MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        projection = manager.getMediaProjection(intent.getIntExtra("result_code", -1), data);
+        selectionView = new SelectionView(this);
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.START;
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        windowManager.addView(selectionView, params);
+        return START_NOT_STICKY;
+    }
+
+    @SuppressWarnings("deprecation")
+    private Intent getIntentExtra(Intent intent, String key) {
+        if (Build.VERSION.SDK_INT >= 33) return intent.getParcelableExtra(key, Intent.class);
+        return (Intent) intent.getParcelableExtra(key);
+    }
+
+    private Notification buildNotification() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            return new Notification.Builder(this, "capture").setContentTitle("Sélection de zone active").setSmallIcon(android.R.drawable.ic_menu_crop).build();
         }
-        MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        projection = manager.getMediaProjection(resultCode, data);
-        imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2);
-        virtualDisplay = projection.createVirtualDisplay("ResourceIdCapture", screenWidth, screenHeight,
-                getResources().getDisplayMetrics().densityDpi,
-                android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader.getSurface(), null, handler);
-        waitForImage(0);
+        return new Notification.Builder(this).setContentTitle("Sélection de zone active").setSmallIcon(android.R.drawable.ic_menu_crop).build();
     }
 
-    private void waitForImage(final int attempt) {
-        handler.postDelayed(() -> {
-            Image image = imageReader == null ? null : imageReader.acquireLatestImage();
-            if (image == null) {
-                if (attempt < 10) waitForImage(attempt + 1);
-                else cancelCapture();
-                return;
-            }
-            try {
-                Image.Plane plane = image.getPlanes()[0];
-                ByteBuffer buffer = plane.getBuffer();
-                int pixelStride = plane.getPixelStride();
-                int rowStride = plane.getRowStride();
-                int rowPadding = rowStride - pixelStride * screenWidth;
-                Bitmap full = Bitmap.createBitmap(screenWidth + rowPadding / pixelStride, screenHeight, Bitmap.Config.ARGB_8888);
-                full.copyPixelsFromBuffer(buffer);
-                screenshot = Bitmap.createBitmap(full, 0, 0, screenWidth, screenHeight);
-                full.recycle();
-            } finally {
-                image.close();
-            }
-            releaseProjection();
-            setContentView(new SelectionView(ScreenCaptureActivity.this));
-        }, 350);
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel("capture", "Capture d’écran", NotificationManager.IMPORTANCE_LOW);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(channel);
+        }
     }
 
-    private void releaseProjection() {
-        if (virtualDisplay != null) { virtualDisplay.release(); virtualDisplay = null; }
-        if (imageReader != null) { imageReader.close(); imageReader = null; }
-        if (projection != null) { projection.stop(); projection = null; }
+    private void confirmSelection(RectF r) {
+        if (windowManager != null && selectionView != null) windowManager.removeView(selectionView);
+        handler.postDelayed(() -> capture(r), 180);
     }
 
-    private void cancelCapture() {
-        releaseProjection();
-        setResult(RESULT_CANCELED);
-        finish();
+    private void capture(RectF r) {
+        try {
+            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2);
+            virtualDisplay = projection.createVirtualDisplay("ResourceIdCapture", screenWidth, screenHeight,
+                    getResources().getDisplayMetrics().densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.getSurface(), null, handler);
+            handler.postDelayed(() -> readImage(r, 0), 350);
+        } catch (Exception e) { sendError(e.getMessage()); }
     }
+
+    private void readImage(RectF r, int attempt) {
+        Image image = imageReader == null ? null : imageReader.acquireLatestImage();
+        if (image == null) { if (attempt < 10) handler.postDelayed(() -> readImage(r, attempt + 1), 100); else sendError("Capture impossible"); return; }
+        Bitmap full = null;
+        try {
+            Image.Plane plane = image.getPlanes()[0]; ByteBuffer buffer = plane.getBuffer();
+            int pixelStride = plane.getPixelStride(); int rowStride = plane.getRowStride();
+            int padding = rowStride - pixelStride * screenWidth;
+            full = Bitmap.createBitmap(screenWidth + padding / pixelStride, screenHeight, Bitmap.Config.ARGB_8888);
+            full.copyPixelsFromBuffer(buffer);
+            Bitmap screen = Bitmap.createBitmap(full, 0, 0, screenWidth, screenHeight);
+            int left = Math.max(0, Math.round(r.left)); int top = Math.max(0, Math.round(r.top));
+            int right = Math.min(screenWidth, Math.round(r.right)); int bottom = Math.min(screenHeight, Math.round(r.bottom));
+            Bitmap crop = Bitmap.createBitmap(screen, left, top, right - left, bottom - top);
+            File file = new File(getFilesDir(), "captured_" + ("region".equals(mode) ? "region" : "template") + "_" + System.currentTimeMillis() + ".png");
+            FileOutputStream out = new FileOutputStream(file); crop.compress(Bitmap.CompressFormat.PNG, 100, out); out.close();
+            crop.recycle(); screen.recycle(); sendResult(file, left, top, right - left, bottom - top);
+        } catch (Exception e) { sendError(e.getMessage()); } finally { image.close(); if (full != null) full.recycle(); }
+    }
+
+    private void sendResult(File file, int x, int y, int w, int h) {
+        Intent out = new Intent(ScreenCaptureActivity.ACTION_RESULT).setPackage(getPackageName());
+        out.putExtra("path", file.getAbsolutePath()); out.putExtra("x", x); out.putExtra("y", y); out.putExtra("width", w); out.putExtra("height", h);
+        sendBroadcast(out); stopSelf();
+    }
+    private void sendError(String message) { Intent out = new Intent(ScreenCaptureActivity.ACTION_RESULT).setPackage(getPackageName()); out.putExtra("error", message == null ? "Erreur de capture" : message); sendBroadcast(out); stopSelf(); }
 
     private class SelectionView extends View {
-        private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadePaint = new Paint();
-        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float startX, startY, endX, endY;
-        private boolean selecting;
-        private final RectF imageRect = new RectF();
-
-        SelectionView(Context context) {
-            super(context);
-            shadePaint.setColor(Color.argb(110, 0, 0, 0));
-            borderPaint.setColor(Color.WHITE);
-            borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(5);
-            textPaint.setColor(Color.WHITE);
-            textPaint.setTextSize(42);
-            setBackgroundColor(Color.BLACK);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            if (screenshot == null) return;
-            float scale = Math.min(getWidth() / (float) screenshot.getWidth(), getHeight() / (float) screenshot.getHeight());
-            float dw = screenshot.getWidth() * scale;
-            float dh = screenshot.getHeight() * scale;
-            imageRect.set((getWidth() - dw) / 2f, (getHeight() - dh) / 2f, (getWidth() + dw) / 2f, (getHeight() + dh) / 2f);
-            canvas.drawBitmap(screenshot, null, imageRect, imagePaint);
-            canvas.drawRect(imageRect, shadePaint);
-            if (!selecting) {
-                canvas.drawText("Trace un rectangle autour de l'image", 30, 70, textPaint);
-            } else {
-                RectF selected = normalized(startX, startY, endX, endY);
-                canvas.drawBitmap(screenshot, null, imageRect, imagePaint);
-                canvas.drawRect(selected, borderPaint);
-            }
-        }
-
-        private RectF normalized(float ax, float ay, float bx, float by) {
-            return new RectF(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by));
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent event) {
-            switch (event.getAction()) {
-                case MotionEvent.ACTION_DOWN:
-                    startX = event.getX(); startY = event.getY(); endX = startX; endY = startY; selecting = true; invalidate(); return true;
-                case MotionEvent.ACTION_MOVE:
-                    endX = event.getX(); endY = event.getY(); invalidate(); return true;
-                case MotionEvent.ACTION_UP:
-                    endX = event.getX(); endY = event.getY();
-                    RectF selected = normalized(startX, startY, endX, endY);
-                    if (selected.width() < 20 || selected.height() < 20) { selecting = false; invalidate(); return true; }
-                    saveSelection(selected);
-                    return true;
-                default: return true;
-            }
-        }
-
-        private void saveSelection(RectF viewRect) {
-            float sx = screenshot.getWidth() / imageRect.width();
-            float sy = screenshot.getHeight() / imageRect.height();
-            int left = Math.max(0, Math.round((viewRect.left - imageRect.left) * sx));
-            int top = Math.max(0, Math.round((viewRect.top - imageRect.top) * sy));
-            int right = Math.min(screenshot.getWidth(), Math.round((viewRect.right - imageRect.left) * sx));
-            int bottom = Math.min(screenshot.getHeight(), Math.round((viewRect.bottom - imageRect.top) * sy));
-            if (right <= left || bottom <= top) { cancelCapture(); return; }
-            Bitmap crop = Bitmap.createBitmap(screenshot, left, top, right - left, bottom - top);
-            File file = new File(getFilesDir(), "captured_template_" + System.currentTimeMillis() + ".png");
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                crop.compress(Bitmap.CompressFormat.PNG, 100, out);
-                crop.recycle();
-                Intent result = new Intent();
-                result.putExtra("path", file.getAbsolutePath());
-                result.putExtra("x", left); result.putExtra("y", top);
-                result.putExtra("width", right - left); result.putExtra("height", bottom - top);
-                setResult(RESULT_OK, result);
-                finish();
-            } catch (Exception e) {
-                cancelCapture();
-            }
-        }
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private RectF rect = new RectF(screenWidth * .2f, screenHeight * .25f, screenWidth * .8f, screenHeight * .65f);
+        private float downX, downY; private RectF startRect; private int modeTouch = 0;
+        SelectionView(Context c) { super(c); setLayerType(View.LAYER_TYPE_SOFTWARE, null); text.setColor(Color.WHITE); text.setTextSize(42); }
+        @Override protected void onDraw(Canvas c) { super.onDraw(c); paint.setStyle(Paint.Style.FILL); paint.setColor(Color.argb(55, 0, 0, 0)); c.drawRect(0,0,getWidth(),getHeight(),paint); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(5); paint.setColor(Color.WHITE); c.drawRect(rect,paint); paint.setStyle(Paint.Style.FILL); paint.setColor(Color.rgb(16,185,129)); c.drawCircle(rect.right + 42, rect.top - 12, 30, paint); text.setTextSize(34); text.setColor(Color.WHITE); c.drawText("✓", rect.right + 30, rect.top - 1, text); paint.setColor(Color.WHITE); for (float[] p : new float[][]{{rect.left,rect.top},{rect.right,rect.top},{rect.left,rect.bottom},{rect.right,rect.bottom}}) c.drawCircle(p[0],p[1],14,paint); text.setTextSize(32); c.drawText("Déplace, redimensionne puis valide", 28, 55, text); }
+        @Override public boolean onTouchEvent(MotionEvent e) { float x=e.getX(), y=e.getY(); if(e.getAction()==MotionEvent.ACTION_DOWN){downX=x;downY=y;startRect=new RectF(rect); if(Math.hypot(x-(rect.right+42),y-(rect.top-12))<45){confirmSelection(rect);return true;} modeTouch=corner(x,y);return true;} if(e.getAction()==MotionEvent.ACTION_MOVE){float dx=x-downX,dy=y-downY; if(modeTouch==0)rect=new RectF(startRect.left+dx,startRect.top+dy,startRect.right+dx,startRect.bottom+dy); else resize(modeTouch,x,y); invalidate();return true;} if(e.getAction()==MotionEvent.ACTION_UP){return true;} return true; }
+        private int corner(float x,float y){if(Math.hypot(x-rect.left,y-rect.top)<40)return 1;if(Math.hypot(x-rect.right,y-rect.top)<40)return 2;if(Math.hypot(x-rect.left,y-rect.bottom)<40)return 3;if(Math.hypot(x-rect.right,y-rect.bottom)<40)return 4;return 0;}
+        private void resize(int c,float x,float y){if(c==1){rect.left=Math.min(x,rect.right-40);rect.top=Math.min(y,rect.bottom-40);} if(c==2){rect.right=Math.max(x,rect.left+40);rect.top=Math.min(y,rect.bottom-40);} if(c==3){rect.left=Math.min(x,rect.right-40);rect.bottom=Math.max(y,rect.top+40);} if(c==4){rect.right=Math.max(x,rect.left+40);rect.bottom=Math.max(y,rect.top+40);}}
     }
-
-    @Override protected void onDestroy() {
-        releaseProjection();
-        if (screenshot != null && !screenshot.isRecycled()) screenshot.recycle();
-        super.onDestroy();
-    }
+    @Override public void onDestroy(){try{if(windowManager!=null&&selectionView!=null)windowManager.removeView(selectionView);}catch(Exception ignored){} if(virtualDisplay!=null)virtualDisplay.release();if(imageReader!=null)imageReader.close();if(projection!=null)projection.stop();super.onDestroy();}
+    @Override public IBinder onBind(Intent intent){return null;}
 }
 `;
 
@@ -533,8 +565,22 @@ const withAccessibilityService = (config) => {
         $: {
           "android:name": "com.resourceclicker.bridge.ScreenCaptureActivity",
           "android:exported": "false",
+          "android:theme": "@android:style/Theme.Translucent.NoTitleBar",
         },
       });
+    }
+    return mod;
+  });
+
+  config = withAndroidManifest(config, (mod) => {
+    const application = mod.modResults.manifest.application?.[0];
+    application.service = application.service || [];
+    if (!application.service.some((x) => x.$?.["android:name"] === "com.resourceclicker.bridge.ScreenCaptureOverlayService")) {
+      application.service.push({ $: {
+        "android:name": "com.resourceclicker.bridge.ScreenCaptureOverlayService",
+        "android:exported": "false",
+        "android:foregroundServiceType": "mediaProjection"
+      }});
     }
     return mod;
   });
@@ -576,6 +622,7 @@ const withAccessibilityService = (config) => {
     fs.writeFileSync(path.join(javaDir, "ResourceIdAccessibilityService.java"), SERVICE_JAVA);
     fs.writeFileSync(path.join(javaDir, "ResourceIdBridgeModule.java"), MODULE_JAVA);
     fs.writeFileSync(path.join(javaDir, "ScreenCaptureActivity.java"), SCREEN_CAPTURE_ACTIVITY_JAVA);
+    fs.writeFileSync(path.join(javaDir, "ScreenCaptureOverlayService.java"), SCREEN_CAPTURE_OVERLAY_SERVICE_JAVA);
     fs.writeFileSync(path.join(javaDir, "ResourceIdBridgePackage.java"), PACKAGE_JAVA);
     fs.writeFileSync(path.join(xmlDir, "accessibility_service_config.xml"), ACCESSIBILITY_XML);
     const stringsPath = path.join(valuesDir, "resource_id_clicker_strings.xml");
@@ -602,4 +649,3 @@ module.exports = {
   plugins: [withAccessibilityService],
   web: { bundler: "metro" }
 };
- 
