@@ -10,7 +10,6 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -22,7 +21,6 @@ const { ResourceIdBridge } = NativeModules;
 const STORAGE_KEY = '@auto/captured-images-v2';
 
 export default function App() {
-  const [autoClick, setAutoClick] = useState(true);
   const [logs, setLogs] = useState([]);
   const [detecting, setDetecting] = useState(false);
   const [images, setImages] = useState([]);
@@ -30,6 +28,7 @@ export default function App() {
   const [nameModal, setNameModal] = useState(false);
   const [imageName, setImageName] = useState('');
   const [pendingCapture, setPendingCapture] = useState(null);
+  const autoClick = true;
 
   const pushLog = (message) => {
     setLogs((previous) =>
@@ -180,7 +179,7 @@ export default function App() {
         detectionRegion.y,
         detectionRegion.width,
         detectionRegion.height,
-        autoClick
+        true
       );
       pushLog('▶️ Détection active en arrière-plan');
     } catch (error) {
@@ -206,10 +205,7 @@ export default function App() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Détection visuelle</Text>
         <Text style={styles.subtitle}>Capture une image, définis une région, puis recherche l’image même quand cette application est en arrière-plan.</Text>
-        <View style={styles.switchRow}>
-          <Text style={styles.label}>Cliquer automatiquement si trouvé</Text>
-          <Switch value={autoClick} onValueChange={setAutoClick} />
-        </View>
+        <Text style={styles.autoClickInfo}>⚡ Le clic est automatique dès que l’image est détectée.</Text>
 
         <TouchableOpacity style={styles.btnSecondary} onPress={captureTemplate}>
           <Text style={styles.btnText}>📸 Capturer l’image modèle</Text>
@@ -263,6 +259,7 @@ const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40 },
   title: { fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
   subtitle: { color: '#475569', lineHeight: 20, marginBottom: 8 },
+  autoClickInfo: { color: '#047857', fontWeight: '600', marginTop: 8 },
   sectionTitle: { fontSize: 18, fontWeight: '700', marginTop: 22, marginBottom: 8 },
   label: { fontSize: 14, fontWeight: '600', marginTop: 12, marginBottom: 6 },
   input: { height: 48, borderWidth: 1, borderColor: '#ccc', borderRadius: 8, paddingHorizontal: 12, fontSize: 14, backgroundColor: '#fafafa' },

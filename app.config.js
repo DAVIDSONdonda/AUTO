@@ -540,7 +540,15 @@ public class ScreenCaptureOverlayService extends Service {
                     appendVisualLog("✅ Image détectée à x=" + match.x + ", y=" + match.y + " score=" + match.score);
                     Intent event = new Intent("com.resourceclicker.bridge.VISUAL_DETECTED").setPackage(getPackageName());
                     event.putExtra("x", match.x); event.putExtra("y", match.y); event.putExtra("score", match.score); sendBroadcast(event);
-                    if (autoClick && ResourceIdAccessibilityService.getInstance() != null) ResourceIdAccessibilityService.getInstance().clickAt(match.x + templateBitmap.getWidth() / 2f, match.y + templateBitmap.getHeight() / 2f);
+                    if (autoClick) {
+                        ResourceIdAccessibilityService accessibility = ResourceIdAccessibilityService.getInstance();
+                        if (accessibility != null) {
+                            accessibility.clickAt(match.x + templateBitmap.getWidth() / 2f, match.y + templateBitmap.getHeight() / 2f);
+                            appendVisualLog("🖱️ Clic automatique envoyé");
+                        } else {
+                            appendVisualLog("⚠️ Clic impossible : service d'accessibilité non activé");
+                        }
+                    }
                 }
                 screen.recycle();
             } catch (Exception e) { appendVisualLog("❌ Détection : " + e.getMessage()); }
