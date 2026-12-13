@@ -396,7 +396,23 @@ public class ScreenCaptureActivity extends Activity {
             service.putExtra("result_code", resultCode);
             service.putExtra("projection_data", data);
             service.putExtra("mode", mode);
-                if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
+            if ("detect".equals(mode)) {
+                Intent original = getIntent();
+                service.putExtra("template_path", original.getStringExtra("template_path"));
+                service.putExtra("region_x", original.getIntExtra("region_x", 0));
+                service.putExtra("region_y", original.getIntExtra("region_y", 0));
+                service.putExtra("region_width", original.getIntExtra("region_width", 0));
+                service.putExtra("region_height", original.getIntExtra("region_height", 0));
+                service.putExtra("auto_click", original.getBooleanExtra("auto_click", true));
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
+            if ("detect".equals(mode)) {
+                setResult(RESULT_OK);
+                finish();
+            } else {
+                // Le cadre flottant reste au-dessus de l’application cible.
+                moveTaskToBack(true);
+            }
         }
     }
 
